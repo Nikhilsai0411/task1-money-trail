@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Money Trail Explorer</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">MT</div>
+      <div>
+        <h1>Money Trail Explorer</h1>
+        <p class="subtitle">Trace downstream accounts, layers, amounts, and timestamps offline</p>
+      </div>
+    </div>
+
+    <div class="dataset-controls">
+      <label class="control-label" for="dataset-select">Dataset</label>
+      <select id="dataset-select" class="select-input"></select>
+      <label class="btn btn-secondary upload-btn" for="csv-upload">
+        Upload CSV
+        <input id="csv-upload" type="file" accept=".csv,text/csv" hidden />
+      </label>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="search-panel card">
+      <form id="trail-form" class="search-form" novalidate>
+        <div class="input-group">
+          <label for="txn-input">Starting Payment ID</label>
+          <div class="input-row">
+            <input
+              id="txn-input"
+              type="text"
+              placeholder="e.g. T753254"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="submit" class="btn btn-primary" id="trace-btn">Trace Trail</button>
+          </div>
+        </div>
+        <div class="sample-bar" id="sample-bar">
+          <span class="sample-label">Quick test IDs:</span>
+          <div id="sample-chips" class="sample-chips"></div>
+        </div>
+      </form>
+
+      <div id="dataset-stats" class="dataset-stats" hidden></div>
+    </section>
+
+    <div id="alert-banner" class="alert-banner" role="alert" hidden>
+      <div class="alert-icon">!</div>
+      <div class="alert-body">
+        <strong id="alert-title">Cannot trace payment</strong>
+        <p id="alert-message"></p>
+      </div>
+    </div>
+
+    <section id="results-section" class="results-section" hidden>
+      <div class="summary-grid" id="summary-grid"></div>
+
+      <div class="workspace-grid">
+        <div class="graph-card card">
+          <div class="card-header">
+            <div>
+              <h2>Trail Graph</h2>
+              <p class="card-hint">Drag to pan, scroll or use buttons to zoom, click any node or edge to inspect</p>
+            </div>
+            <div class="graph-toolbar">
+              <button type="button" class="btn btn-ghost" id="zoom-out-btn" title="Zoom out">−</button>
+              <button type="button" class="btn btn-ghost" id="zoom-reset-btn" title="Reset view">Reset</button>
+              <button type="button" class="btn btn-ghost" id="zoom-in-btn" title="Zoom in">+</button>
+              <button type="button" class="btn btn-secondary" id="download-json-btn">Export JSON</button>
+            </div>
+          </div>
+
+          <div class="legend">
+            <span class="legend-item"><span class="dot dot-origin"></span> Origin Sender (S)</span>
+            <span class="legend-item"><span class="dot dot-account"></span> Trail Account</span>
+            <span class="legend-item"><span class="line line-forward"></span> Downstream Payment</span>
+            <span class="legend-item"><span class="line line-return"></span> Returns to Origin (S, not followed)</span>
+          </div>
+
+          <div id="graph-viewport" class="graph-viewport">
+            <svg id="trail-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
+        </div>
+
+        <aside class="inspector-card card">
+          <div class="card-header">
+            <h2 id="inspector-title">Trail Details</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="clear-selection-btn" hidden>All</button>
+          </div>
+          <div id="inspector-content" class="inspector-content"></div>
+        </aside>
+      </div>
+
+      <section class="tables-grid">
+        <div class="card table-card">
+          <div class="card-header">
+            <h2>Accounts Reached</h2>
+            <span class="badge" id="accounts-count-badge">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Layer</th>
+                  <th>Account</th>
+                  <th>First Received At</th>
+                  <th class="num">Received Total</th>
+                </tr>
+              </thead>
+              <tbody id="accounts-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="card-header">
+            <h2>Trail Payments</h2>
+            <span class="badge" id="payments-count-badge">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Payment ID</th>
+                  <th>Date &amp; Time</th>
+                  <th>From &rarr; To</th>
+                  <th class="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody id="payments-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

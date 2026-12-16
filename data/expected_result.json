@@ -1,0 +1,52 @@
+{
+  "start_txn_id": "T753254",
+  "accounts": [
+    {
+      "account": "AC2001",
+      "layer": 1,
+      "first_received_at": "2025-03-05 10:00:00",
+      "received_total": 270000.0
+    },
+    {
+      "account": "AC3001",
+      "layer": 2,
+      "first_received_at": "2025-03-05 10:30:00",
+      "received_total": 120000.0
+    },
+    {
+      "account": "AC3002",
+      "layer": 2,
+      "first_received_at": "2025-03-05 10:45:00",
+      "received_total": 125000.0
+    },
+    {
+      "account": "AC3004",
+      "layer": 2,
+      "first_received_at": "2025-03-06 11:00:00",
+      "received_total": 18000.0
+    },
+    {
+      "account": "AC4001",
+      "layer": 3,
+      "first_received_at": "2025-03-05 12:00:00",
+      "received_total": 179000.0
+    },
+    {
+      "account": "AC5001",
+      "layer": 4,
+      "first_received_at": "2025-03-07 08:00:00",
+      "received_total": 150000.5
+    }
+  ],
+  "payment_ids": [
+    "T142334",
+    "T224545",
+    "T452633",
+    "T518665",
+    "T606508",
+    "T753254",
+    "T802812",
+    "T890168"
+  ],
+  "bad_rows": 3
+}
