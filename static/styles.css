@@ -602,3 +602,73 @@ tbody tr:hover {
 .svg-edge {
   cursor: pointer;
 }
+
+.ai-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.ai-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.ai-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--surface-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ai-card:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.ai-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.risk-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+.risk-high { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.risk-medium { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+.risk-low { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+
+.ai-card-reason {
+  font-size: 12.5px;
+  color: var(--text);
+  margin: 0 0 6px;
+}
+
+.ai-card-meta {
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
+.ai-answer-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+}

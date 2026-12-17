@@ -23,6 +23,13 @@
   const zoomOutBtn = document.getElementById("zoom-out-btn");
   const zoomResetBtn = document.getElementById("zoom-reset-btn");
   const downloadJsonBtn = document.getElementById("download-json-btn");
+  const aiDiscoverBtn = document.getElementById("ai-discover-btn");
+  const aiPanel = document.getElementById("ai-panel");
+  const aiStatus = document.getElementById("ai-status");
+  const aiCards = document.getElementById("ai-cards");
+  const aiAskForm = document.getElementById("ai-ask-form");
+  const aiQuestionInput = document.getElementById("ai-question-input");
+  const aiAnswerBox = document.getElementById("ai-answer-box");
 
   const state = {
     datasets: [],
@@ -938,6 +945,81 @@
     a.download = `trail_${state.trailData.start_txn_id}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  });
+
+  aiDiscoverBtn.addEventListener("click", async () => {
+    if (!state.currentDatasetId) {
+      showError("No dataset loaded", "Upload a transactions CSV file first.");
+      return;
+    }
+    aiPanel.hidden = false;
+    aiStatus.textContent = "Scanning dataset and asking qwen2.5:1.5b...";
+    aiCards.innerHTML = "";
+    aiDiscoverBtn.disabled = true;
+
+    try {
+      const data = await fetchJson(`/api/ai/discover?dataset_id=${state.currentDatasetId}`, {
+        method: "POST",
+      });
+      const trails = data.trails || [];
+      aiStatus.textContent = `Identified ${trails.length} notable trail(s) — click any card to trace`;
+      aiCards.innerHTML = trails
+        .map(
+          (t) => `
+          <button type="button" class="ai-card" data-txn="${escapeHtml(t.start_txn_id)}">
+            <div class="ai-card-top">
+              <span>${escapeHtml(t.start_txn_id)} · ${escapeHtml(t.pattern)}</span>
+              <span class="risk-pill risk-${escapeHtml(t.risk_level)}">${escapeHtml(t.risk_level)}</span>
+            </div>
+            <p class="ai-card-reason">${escapeHtml(t.reason)}</p>
+            <div class="ai-card-meta">
+              L${t.metrics.max_layer} · ${t.metrics.accounts_reached} accts · vol ${formatMoney(t.metrics.total_volume)} · returns ${t.metrics.return_to_start_count}
+            </div>
+          </button>
+        `
+        )
+        .join("");
+
+      aiCards.querySelectorAll(".ai-card").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tid = btn.getAttribute("data-txn");
+          txnInput.value = tid;
+          runTrace(tid);
+        });
+      });
+    } catch (err) {
+      aiStatus.textContent = err.message;
+    } finally {
+      aiDiscoverBtn.disabled = false;
+    }
+  });
+
+  aiAskForm.addEventListener("submit", async (evt) => {
+    evt.preventDefault();
+    const q = aiQuestionInput.value.trim();
+    if (!q || !state.currentDatasetId) return;
+    aiAnswerBox.hidden = false;
+    aiAnswerBox.textContent = "Thinking with qwen2.5:1.5b...";
+    try {
+      const data = await fetchJson("/api/ai/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataset_id: state.currentDatasetId, question: q }),
+      });
+      const pills = (data.referenced_txn_ids || [])
+        .map((id) => `<button type="button" class="chip ai-ref-chip" data-txn="${escapeHtml(id)}">${escapeHtml(id)}</button>`)
+        .join(" ");
+      aiAnswerBox.innerHTML = `<p style="margin:0 0 8px;">${escapeHtml(data.answer)}</p><div class="sample-chips">${pills}</div>`;
+      aiAnswerBox.querySelectorAll(".ai-ref-chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tid = btn.getAttribute("data-txn");
+          txnInput.value = tid;
+          runTrace(tid);
+        });
+      });
+    } catch (err) {
+      aiAnswerBox.textContent = err.message;
+    }
   });
 
   // Boot

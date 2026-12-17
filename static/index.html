@@ -40,6 +40,7 @@
               spellcheck="false"
             />
             <button type="submit" class="btn btn-primary" id="trace-btn">Trace Trail</button>
+            <button type="button" class="btn btn-secondary" id="ai-discover-btn">AI Identify Trails</button>
           </div>
         </div>
         <div class="sample-bar" id="sample-bar">
@@ -49,6 +50,27 @@
       </form>
 
       <div id="dataset-stats" class="dataset-stats" hidden></div>
+    </section>
+
+    <section id="ai-panel" class="card search-panel" hidden>
+      <div class="ai-header">
+        <div>
+          <h2 style="margin:0;font-size:16px;">AI Trail Discovery (qwen2.5:1.5b)</h2>
+          <p class="card-hint" id="ai-status">Click any identified trail to inspect its graph</p>
+        </div>
+      </div>
+
+      <div id="ai-cards" class="ai-cards"></div>
+
+      <form id="ai-ask-form" class="input-row" style="margin-top:14px;">
+        <input
+          id="ai-question-input"
+          type="text"
+          placeholder="Ask AI to find trails (e.g. Find trails where money returns to sender)"
+        />
+        <button type="submit" class="btn btn-secondary" id="ai-ask-btn">Ask AI</button>
+      </form>
+      <div id="ai-answer-box" class="ai-answer-box" hidden></div>
     </section>
 
     <div id="alert-banner" class="alert-banner" role="alert" hidden>

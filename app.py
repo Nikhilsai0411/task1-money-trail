@@ -7,9 +7,13 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from money_trail.ai_agent import answer_trail_question, discover_trails_with_qwen
 
 from money_trail.db import (
     ensure_default_dataset,
@@ -31,6 +35,11 @@ DEFAULT_DB_PATH = Path(os.environ.get("TRAIL_DB_PATH", str(BASE_DIR / "trail.db"
 DEFAULT_CSV_PATH = Path(
     os.environ.get("TRAIL_DEFAULT_CSV", str(BASE_DIR / "data" / "transactions.csv"))
 )
+
+
+class AiAskRequest(BaseModel):
+    dataset_id: int | None = None
+    question: str
 
 
 def create_app(
@@ -157,6 +166,34 @@ def create_app(
         payload = result.to_api_dict()
         payload["dataset_id"] = resolved_id
         return payload
+
+    @application.post("/api/ai/discover")
+    async def ai_discover_trails(
+        dataset_id: int | None = Query(default=None),
+    ) -> dict[str, object]:
+        resolved_id, dataset = _get_dataset_or_404(dataset_id)
+        try:
+            result = discover_trails_with_qwen(dataset)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Ollama is unreachable at 127.0.0.1:11434 ({exc}). Ensure Ollama is running.",
+            ) from exc
+        result["dataset_id"] = resolved_id
+        return result
+
+    @application.post("/api/ai/ask")
+    async def ai_ask_trails(body: AiAskRequest) -> dict[str, object]:
+        resolved_id, dataset = _get_dataset_or_404(body.dataset_id)
+        try:
+            result = answer_trail_question(dataset, body.question)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Ollama is unreachable at 127.0.0.1:11434 ({exc}). Ensure Ollama is running.",
+            ) from exc
+        result["dataset_id"] = resolved_id
+        return result
 
     return application
 

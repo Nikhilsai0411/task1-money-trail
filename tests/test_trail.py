@@ -242,3 +242,71 @@ def test_fastapi_endpoints_sqlite_and_offline_html(tmp_path: Path) -> None:
         custom_trail = client.get(f"/api/trail/TX1?dataset_id={new_ds_id}")
         assert custom_trail.status_code == 200
         assert custom_trail.json()["payment_ids"] == ["TX1", "TX2"]
+
+
+def test_candidate_trail_analyzer_surfaces_diverse_trails() -> None:
+    from money_trail.analyzer import summarize_candidate_trails
+
+    dataset = parse_transactions_file(SAMPLE_CSV)
+    candidates = summarize_candidate_trails(dataset, top_k=12)
+    assert len(candidates) >= 3
+    assert any(int(c["max_layer"]) >= 6 for c in candidates)
+    assert any(c["start_txn_id"] == "T753254" and c["max_layer"] == 4 for c in candidates)
+
+
+def test_ai_discover_and_ask_endpoints(tmp_path: Path, monkeypatch) -> None:
+    import httpx
+
+    db_path = tmp_path / "ai_test.db"
+    application = create_app(db_path=db_path, default_csv_path=SAMPLE_CSV)
+
+    class FakeResponse:
+        def __init__(self, content: dict[str, object]) -> None:
+            self._content = content
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self._content
+
+    def fake_post(url: str, json: dict[str, object], timeout: float) -> FakeResponse:
+        if "tools" in json:
+            return FakeResponse(
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "T753254 reaches 6 accounts across 4 layers.",
+                    }
+                }
+            )
+        return FakeResponse(
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": '{"identified_trails": [{"start_txn_id": "T753254", "pattern": "layering_chain", "risk_level": "high", "reason": "4-layer split flow"}]}',
+                }
+            }
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    with TestClient(application) as client:
+        disc = client.post("/api/ai/discover")
+        assert disc.status_code == 200
+        trails = disc.json()["trails"]
+        assert len(trails) == 1
+        assert trails[0]["start_txn_id"] == "T753254"
+        assert trails[0]["metrics"]["max_layer"] == 4
+
+        ask = client.post("/api/ai/ask", json={"question": "Find deep layering trails"})
+        assert ask.status_code == 200
+        assert "T753254" in ask.json()["referenced_txn_ids"]
+
+        # Verify clean 503 when Ollama is unreachable
+        def offline_post(*args, **kwargs):
+            raise httpx.ConnectError("Connection refused")
+
+        monkeypatch.setattr(httpx, "post", offline_post)
+        down = client.post("/api/ai/discover")
+        assert down.status_code == 503
