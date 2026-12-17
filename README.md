@@ -36,6 +36,7 @@ Open `http://127.0.0.1:8000` in your browser.
 - On startup, SQLite (`trail.db`) is initialized and automatically seeded with `data/transactions.csv` if no dataset is stored yet.
 - Enter a starting payment ID (such as `T753254`), click a quick-test ID chip, or upload a new CSV file directly from the header.
 - Click any node or edge in the SVG graph to inspect layers, amounts, timestamps, incoming/outgoing payments, and return-to-origin (`S`) edges.
+- Optionally click **AI Identify Trails** or use **Ask AI** (powered by local Ollama `qwen2.5:1.5b` at `http://127.0.0.1:11434/api/chat`, configurable via `OLLAMA_MODEL` / `OLLAMA_URL`) to surface notable trails and ask plain-English questions over verified `compute_trail` facts.
 - All HTML, CSS, and JavaScript assets are served locally—no internet connection or external CDNs are required.
 
 ## Run Automated Tests
@@ -53,6 +54,7 @@ The test suite verifies:
 - Duplicate `txn_id` deduplication and `bad_rows` counting.
 - 100,000-row parse + trail computation well under the 30-second budget.
 - FastAPI + SQLite endpoints and offline HTML verification.
+- Candidate trail analyzer (`money_trail/analyzer.py`) and AI endpoints (`POST /api/ai/discover`, `POST /api/ai/ask`) including `503` handling when Ollama is offline.
 
 ## Main Design Choices & Why
 
@@ -60,14 +62,18 @@ The test suite verifies:
    - After sorting valid `SUCCESS` rows by `(paid_at_ts, txn_id)`, trail propagation runs in a single $O(N)$ pass grouped by timestamp batch.
    - Batching per second guarantees same-second payments never chain onto one another, while ensuring `min_layer` and `first_received_at` stay exact even when a faster-hop path arrives at a later timestamp than an earlier multi-hop path.
    - Using integer epoch seconds and `Decimal` amounts keeps 100,000-row runs around ~1 second without floating-point accumulation errors.
-2. **SQLite persistence + in-memory cache (`money_trail/db.py`, `app.py`)**:
+2. **Two-stage AI trail discovery & Q&A (`money_trail/analyzer.py`, `money_trail/ai_agent.py`)**:
+   - Rather than feeding 100,000 raw CSV rows to an LLM, `summarize_candidate_trails` selects top diverse seeds in $O(N \log N)$ and computes exact `compute_trail()` metrics first.
+   - Pattern/risk tags are computed deterministically and `qwen2.5:1.5b` generates grounded summaries constrained by JSON Schema (`format`) to only real `start_txn_id`s, while core `trail.py` and `/api/trail/{txn_id}` remain 100% deterministic.
+3. **SQLite persistence + in-memory cache (`money_trail/db.py`, `app.py`)**:
    - Uploaded and default datasets are persisted in SQLite (`trail.db`) with an index on `(dataset_id, paid_at_ts, txn_id)`, requiring zero external database server setup.
    - Parsed datasets are cached in memory for instant repeated queries from the web UI.
-3. **Zero-dependency SVG frontend (`static/`)**:
+4. **Zero-dependency SVG frontend (`static/`)**:
    - Built with vanilla HTML/CSS/JS and custom SVG rendering rather than external CDN graph libraries so the web app works reliably offline with no Node build step.
 
 ## Known Limitations & What Could Break
 
 - **Timestamp format**: Valid dates are parsed using `%Y-%m-%d %H:%M:%S` and `%Y-%m-%dT%H:%M:%S`. Other valid date formats (e.g., `DD/MM/YYYY` or timezone offsets) are currently counted as `bad_rows`.
+- **Ollama availability for AI endpoints**: Core CLI (`trail.py`) and graph tracing (`/api/trail/{txn_id}`) work with zero AI dependencies, while `/api/ai/discover` and `/api/ai/ask` require local Ollama with `qwen2.5:1.5b` running (returning `503` otherwise).
 - **Single-process in-memory dataset cache**: The FastAPI process caches loaded datasets in memory per worker; running multiple Uvicorn workers without sticky caching would reload from SQLite per worker.
 - **Very dense graphs in the browser**: While the engine computes 100,000-row trails in ~1 second, rendering thousands of simultaneous SVG edges in a single browser view would become visually crowded without pagination or subgraph filtering.
