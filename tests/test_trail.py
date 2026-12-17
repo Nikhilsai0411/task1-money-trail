@@ -271,7 +271,7 @@ def test_ai_discover_and_ask_endpoints(tmp_path: Path, monkeypatch) -> None:
             return self._content
 
     def fake_post(url: str, json: dict[str, object], timeout: float) -> FakeResponse:
-        if "tools" in json:
+        if "format" not in json:
             return FakeResponse(
                 {
                     "message": {
@@ -284,7 +284,7 @@ def test_ai_discover_and_ask_endpoints(tmp_path: Path, monkeypatch) -> None:
             {
                 "message": {
                     "role": "assistant",
-                    "content": '{"identified_trails": [{"start_txn_id": "T753254", "pattern": "layering_chain", "risk_level": "high", "reason": "4-layer split flow"}]}',
+                    "content": '{"summaries": [{"start_txn_id": "T753254", "reason": "Starts at AC1001 with 250,000.00 across 4 layers."}]}',
                 }
             }
         )
@@ -295,9 +295,12 @@ def test_ai_discover_and_ask_endpoints(tmp_path: Path, monkeypatch) -> None:
         disc = client.post("/api/ai/discover")
         assert disc.status_code == 200
         trails = disc.json()["trails"]
-        assert len(trails) == 1
-        assert trails[0]["start_txn_id"] == "T753254"
-        assert trails[0]["metrics"]["max_layer"] == 4
+        assert len(trails) == 5
+        t75 = next(t for t in trails if t["start_txn_id"] == "T753254")
+        assert t75["pattern"] == "high_volume"
+        assert t75["risk_level"] == "high"
+        assert t75["reason"] == "Starts at AC1001 with 250,000.00 across 4 layers."
+        assert t75["metrics"]["max_layer"] == 4
 
         ask = client.post("/api/ai/ask", json={"question": "Find deep layering trails"})
         assert ask.status_code == 200
