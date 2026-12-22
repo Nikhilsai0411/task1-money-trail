@@ -202,3 +202,39 @@ def ensure_default_dataset(db_path: str | Path, default_csv_path: str | Path) ->
 
     dataset = parse_transactions_file(csv_path)
     return save_dataset(db_path, csv_path.name, dataset)
+
+
+class SQLiteStore:
+    """SQLite storage backend matching the ClickHouseStore interface."""
+
+    backend_name = "sqlite"
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+
+    def init_db(self) -> None:
+        init_db(self.db_path)
+
+    def save_dataset(self, name: str, dataset: ParsedDataset) -> int:
+        return save_dataset(self.db_path, name, dataset)
+
+    def list_datasets(self) -> list[dict[str, object]]:
+        return list_datasets(self.db_path)
+
+    def load_dataset(self, dataset_id: int) -> ParsedDataset | None:
+        return load_dataset(self.db_path, dataset_id)
+
+    def ensure_default_dataset(self, default_csv_path: str | Path) -> int | None:
+        return ensure_default_dataset(self.db_path, default_csv_path)
+
+
+def get_store(db_path: str | Path) -> SQLiteStore | object:
+    """Return ClickHouseStore when configured via DB_BACKEND/CLICKHOUSE_HOST, else SQLiteStore."""
+    import os
+
+    backend = os.environ.get("DB_BACKEND", "").strip().lower()
+    if backend == "clickhouse" or (not backend and os.environ.get("CLICKHOUSE_HOST", "").strip()):
+        from .clickhouse_db import ClickHouseStore
+
+        return ClickHouseStore.from_env()
+    return SQLiteStore(db_path)

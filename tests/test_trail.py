@@ -313,3 +313,70 @@ def test_ai_discover_and_ask_endpoints(tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setattr(httpx, "post", offline_post)
         down = client.post("/api/ai/discover")
         assert down.status_code == 503
+
+
+def test_clickhouse_store_mergetree_and_app_integration(monkeypatch) -> None:
+    from types import SimpleNamespace
+    import clickhouse_connect
+    from money_trail.clickhouse_db import ClickHouseConfig, ClickHouseStore
+
+    commands: list[str] = []
+    tables: dict[str, list[list[object]]] = {"datasets": [], "transactions": []}
+
+    class FakeClickHouseClient:
+        def command(self, sql: str) -> None:
+            commands.append(" ".join(sql.split()))
+
+        def insert(self, table: str, rows: list[list[object]], column_names: list[str]) -> None:
+            short = table.split(".")[-1]
+            tables[short].extend(rows)
+
+        def query(self, sql: str, parameters: dict[str, object] | None = None):
+            norm = " ".join(sql.split())
+            if "SELECT coalesce(max(id), 0)" in norm:
+                max_id = max((int(r[0]) for r in tables["datasets"]), default=0)
+                return SimpleNamespace(result_rows=[[max_id]])
+            if "FROM money_trail.datasets ORDER BY id DESC" in norm:
+                rows = sorted(tables["datasets"], key=lambda r: int(r[0]), reverse=True)
+                return SimpleNamespace(result_rows=rows)
+            if "SELECT bad_rows, total_rows, duplicate_rows" in norm:
+                did = int((parameters or {})["dataset_id"])
+                matched = [r for r in tables["datasets"] if int(r[0]) == did]
+                if not matched:
+                    return SimpleNamespace(result_rows=[])
+                r = matched[0]
+                return SimpleNamespace(result_rows=[[r[2], r[3], r[4]]])
+            if "FROM money_trail.transactions" in norm:
+                did = int((parameters or {})["dataset_id"])
+                matched = [r[1:] for r in tables["transactions"] if int(r[0]) == did]
+                matched.sort(key=lambda r: (int(r[1]), str(r[0])))
+                return SimpleNamespace(result_rows=matched)
+            raise AssertionError(f"Unexpected SQL: {norm}")
+
+    fake_client = FakeClickHouseClient()
+    monkeypatch.setattr(clickhouse_connect, "get_client", lambda **kwargs: fake_client)
+    monkeypatch.setenv("DB_BACKEND", "clickhouse")
+    monkeypatch.setenv("CLICKHOUSE_HOST", "localhost")
+    monkeypatch.setenv("CLICKHOUSE_DATABASE", "money_trail")
+
+    cfg = ClickHouseConfig.from_env()
+    store = ClickHouseStore(cfg)
+    assert store.backend_name == "clickhouse"
+
+    application = create_app(default_csv_path=SAMPLE_CSV)
+    with TestClient(application) as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.json()["database"] == "clickhouse"
+
+        assert any("ENGINE = MergeTree() ORDER BY id" in c for c in commands)
+        assert any(
+            "ENGINE = MergeTree() ORDER BY (dataset_id, paid_at_ts, txn_id)" in c
+            for c in commands
+        )
+
+        trail_resp = client.get("/api/trail/T753254")
+        assert trail_resp.status_code == 200
+        expected = json.loads(EXPECTED_JSON.read_text(encoding="utf-8"))
+        for key, value in expected.items():
+            assert trail_resp.json()[key] == value

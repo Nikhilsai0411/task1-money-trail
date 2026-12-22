@@ -1,6 +1,6 @@
 # Task 1: Money Trail
 
-Traces all downstream accounts and payments reachable from a starting payment ID (`start_txn_id`) over time, with both a CLI tool and an offline-capable FastAPI + SQLite + interactive SVG web application.
+Traces all downstream accounts and payments reachable from a starting payment ID (`start_txn_id`) over time, with both a CLI tool and an offline-capable FastAPI + SQLite/ClickHouse + interactive SVG web application.
 
 ## Setup
 
@@ -23,6 +23,19 @@ python trail.py --file data/transactions.csv --start T753254 --out result.json
 ```
 
 If the starting payment ID does not exist or its status is not `SUCCESS`, the CLI exits with status `1` and prints a clear error message to `stderr` without writing an output file.
+
+## Database Configuration (ClickHouse or SQLite)
+
+Task 1 supports **ClickHouse** (`money_trail/clickhouse_db.py`, `MergeTree` tables via `clickhouse-connect`) as well as **SQLite** (`money_trail/db.py`).
+- By default (when `CLICKHOUSE_HOST` is not set), it runs locally using SQLite (`trail.db`).
+- To switch to ClickHouse, copy `.env.example` to `.env` and fill in your ClickHouse server or ClickHouse Cloud settings:
+  - **Docker / WSL local ClickHouse:**
+    ```bash
+    docker run -d --name clickhouse -p 8123:8123 -p 9000:9000 clickhouse/clickhouse-server
+    ```
+    Then set `DB_BACKEND=clickhouse`, `CLICKHOUSE_HOST=localhost`, `CLICKHOUSE_PORT=8123`.
+  - **ClickHouse Cloud:** set `DB_BACKEND=clickhouse`, `CLICKHOUSE_HOST=<your-host>.clickhouse.cloud`, `CLICKHOUSE_PORT=8443`, `CLICKHOUSE_SECURE=true`, `CLICKHOUSE_USER=default`, `CLICKHOUSE_PASSWORD=<your-password>`.
+- Verify the active database at `GET /api/health` (`"database": "clickhouse"` or `"sqlite"`).
 
 ## Run the Web App (Offline)
 
@@ -65,8 +78,8 @@ The test suite verifies:
 2. **Two-stage AI trail discovery & Q&A (`money_trail/analyzer.py`, `money_trail/ai_agent.py`)**:
    - Rather than feeding 100,000 raw CSV rows to an LLM, `summarize_candidate_trails` selects top diverse seeds in $O(N \log N)$ and computes exact `compute_trail()` metrics first.
    - Pattern/risk tags are computed deterministically and `qwen2.5:1.5b` generates grounded summaries constrained by JSON Schema (`format`) to only real `start_txn_id`s, while core `trail.py` and `/api/trail/{txn_id}` remain 100% deterministic.
-3. **SQLite persistence + in-memory cache (`money_trail/db.py`, `app.py`)**:
-   - Uploaded and default datasets are persisted in SQLite (`trail.db`) with an index on `(dataset_id, paid_at_ts, txn_id)`, requiring zero external database server setup.
+3. **Dual storage backend (`money_trail/clickhouse_db.py`, `money_trail/db.py`, `app.py`)**:
+   - `ClickHouseStore` uses `MergeTree` tables ordered by `(dataset_id, paid_at_ts, txn_id)` so chronological scans stream in sort order, while `SQLiteStore` provides zero-config local persistence when no ClickHouse server is running.
    - Parsed datasets are cached in memory for instant repeated queries from the web UI.
 4. **Zero-dependency SVG frontend (`static/`)**:
    - Built with vanilla HTML/CSS/JS and custom SVG rendering rather than external CDN graph libraries so the web app works reliably offline with no Node build step.

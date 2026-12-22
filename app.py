@@ -14,14 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from money_trail.ai_agent import answer_trail_question, discover_trails_with_qwen
-
-from money_trail.db import (
-    ensure_default_dataset,
-    init_db,
-    list_datasets,
-    load_dataset,
-    save_dataset,
-)
+from money_trail.db import get_store
 from money_trail.engine import (
     ParsedDataset,
     TrailLookupError,
@@ -37,6 +30,21 @@ DEFAULT_CSV_PATH = Path(
 )
 
 
+def _load_dotenv_if_present(env_path: Path) -> None:
+    """Populate os.environ from a local .env file without external dependencies."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+
+
+_load_dotenv_if_present(BASE_DIR / ".env")
+
+
 class AiAskRequest(BaseModel):
     dataset_id: int | None = None
     question: str
@@ -45,18 +53,20 @@ class AiAskRequest(BaseModel):
 def create_app(
     db_path: Path | str = DEFAULT_DB_PATH,
     default_csv_path: Path | str = DEFAULT_CSV_PATH,
+    store: object | None = None,
 ) -> FastAPI:
-    """Application factory so tests can inject isolated SQLite paths."""
+    """Application factory supporting ClickHouse (via env/store) and SQLite."""
     resolved_db = Path(db_path)
     resolved_csv = Path(default_csv_path)
+    active_store = store if store is not None else get_store(resolved_db)
     dataset_cache: dict[int, ParsedDataset] = {}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        init_db(resolved_db)
-        seeded_id = ensure_default_dataset(resolved_db, resolved_csv)
+        active_store.init_db()
+        seeded_id = active_store.ensure_default_dataset(resolved_csv)
         if seeded_id is not None and seeded_id not in dataset_cache:
-            loaded = load_dataset(resolved_db, seeded_id)
+            loaded = active_store.load_dataset(seeded_id)
             if loaded is not None:
                 dataset_cache[seeded_id] = loaded
         yield
@@ -72,7 +82,7 @@ def create_app(
 
     def _get_dataset_or_404(dataset_id: int | None) -> tuple[int, ParsedDataset]:
         if dataset_id is None:
-            datasets = list_datasets(resolved_db)
+            datasets = active_store.list_datasets()
             if not datasets:
                 raise HTTPException(
                     status_code=404,
@@ -84,7 +94,7 @@ def create_app(
         if cached is not None:
             return dataset_id, cached
 
-        loaded = load_dataset(resolved_db, dataset_id)
+        loaded = active_store.load_dataset(dataset_id)
         if loaded is None:
             raise HTTPException(
                 status_code=404,
@@ -99,11 +109,11 @@ def create_app(
 
     @application.get("/api/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return {"status": "ok", "database": getattr(active_store, "backend_name", "sqlite")}
 
     @application.get("/api/datasets")
     async def get_datasets() -> dict[str, object]:
-        return {"datasets": list_datasets(resolved_db)}
+        return {"datasets": active_store.list_datasets(), "database": getattr(active_store, "backend_name", "sqlite")}
 
     @application.post("/api/datasets/upload")
     async def upload_dataset(file: UploadFile = File(...)) -> dict[str, object]:
@@ -124,9 +134,9 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        dataset_id = save_dataset(resolved_db, file.filename, dataset)
+        dataset_id = active_store.save_dataset(file.filename, dataset)
         dataset_cache[dataset_id] = dataset
-        datasets = list_datasets(resolved_db)
+        datasets = active_store.list_datasets()
         created_meta = next((d for d in datasets if int(d["id"]) == dataset_id), None)
         return {
             "dataset": created_meta,
