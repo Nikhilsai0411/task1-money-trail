@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from money_trail.ai_agent import answer_trail_question, discover_trails_with_qwen
-from money_trail.db import get_store
+from money_trail.db import SQLiteStore, get_store
 from money_trail.engine import (
     ParsedDataset,
     TrailLookupError,
@@ -51,14 +51,18 @@ class AiAskRequest(BaseModel):
 
 
 def create_app(
-    db_path: Path | str = DEFAULT_DB_PATH,
+    db_path: Path | str | None = None,
     default_csv_path: Path | str = DEFAULT_CSV_PATH,
     store: object | None = None,
 ) -> FastAPI:
-    """Application factory supporting ClickHouse (via env/store) and SQLite."""
-    resolved_db = Path(db_path)
+    """Application factory supporting ClickHouse (via env/store) and isolated SQLite paths."""
     resolved_csv = Path(default_csv_path)
-    active_store = store if store is not None else get_store(resolved_db)
+    if store is not None:
+        active_store = store
+    elif db_path is not None:
+        active_store = SQLiteStore(Path(db_path))
+    else:
+        active_store = get_store(DEFAULT_DB_PATH)
     dataset_cache: dict[int, ParsedDataset] = {}
 
     @asynccontextmanager
