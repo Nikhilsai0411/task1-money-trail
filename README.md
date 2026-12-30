@@ -48,6 +48,9 @@ uvicorn app:app --reload --port 8000
 Open `http://127.0.0.1:8000` in your browser.
 - On startup, SQLite (`trail.db`) is initialized and automatically seeded with `data/transactions.csv` if no dataset is stored yet.
 - Enter a starting payment ID (such as `T753254`), click a quick-test ID chip, or upload a new CSV file directly from the header.
+- **Progressive layer-by-layer graph:** Trails start at **Layer 0** (Origin `S`). Click Layer 0 to reveal Layer 1, click Layer 1 to reveal Layer 2, and so on—or use the layer stepper bar (`L0..Ln`, **Reset to L0**, **Expand All**).
+- **Simplify & Strong vs Weak links:** Parallel payments between the same two accounts collapse into one weighted edge (**Grouped Edges**), every edge is scored `strong` / `medium` / `weak` by amount share, time proximity, and layer depth, and **Hide Weak** filters out low-share/slow noise.
+- **Possible Suspect Accounts:** Ranked table and node badges (`STRONG`, `MEDIUM`, `WEAK`) scoring pass-through ratio, hop speed, fan-out splits, convergence, and return-to-origin cycles from the transaction data.
 - Click any node or edge in the SVG graph to inspect layers, amounts, timestamps, incoming/outgoing payments, and return-to-origin (`S`) edges.
 - Optionally click **AI Identify Trails** or use **Ask AI** (powered by local Ollama `qwen2.5:1.5b` at `http://127.0.0.1:11434/api/chat`, configurable via `OLLAMA_MODEL` / `OLLAMA_URL`) to surface notable trails and ask plain-English questions over verified `compute_trail` facts.
 - All HTML, CSS, and JavaScript assets are served locally—no internet connection or external CDNs are required.

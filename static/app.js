@@ -10,11 +10,17 @@
   const alertMessage = document.getElementById("alert-message");
   const resultsSection = document.getElementById("results-section");
   const summaryGrid = document.getElementById("summary-grid");
+  const graphHint = document.getElementById("graph-hint");
+  const layerStepperBar = document.getElementById("layer-stepper-bar");
+  const toggleGroupBtn = document.getElementById("toggle-group-btn");
+  const toggleWeakBtn = document.getElementById("toggle-weak-btn");
   const svgEl = document.getElementById("trail-svg");
   const viewportEl = document.getElementById("graph-viewport");
   const inspectorTitle = document.getElementById("inspector-title");
   const inspectorContent = document.getElementById("inspector-content");
   const clearSelectionBtn = document.getElementById("clear-selection-btn");
+  const suspectsTbody = document.getElementById("suspects-tbody");
+  const suspectsCountBadge = document.getElementById("suspects-count-badge");
   const accountsTbody = document.getElementById("accounts-tbody");
   const paymentsTbody = document.getElementById("payments-tbody");
   const accountsCountBadge = document.getElementById("accounts-count-badge");
@@ -35,8 +41,12 @@
     datasets: [],
     currentDatasetId: null,
     trailData: null,
+    maxLayer: 0,
+    revealedMaxLayer: 0,
+    groupParallel: true,
+    hideWeak: false,
     selectedNodeId: null,
-    selectedEdgeId: null,
+    selectedEdgeKey: null,
     viewBox: { x: 0, y: 0, w: 1000, h: 560 },
     defaultViewBox: { x: 0, y: 0, w: 1000, h: 560 },
     isDragging: false,
@@ -48,6 +58,15 @@
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function showError(title, message) {
@@ -74,6 +93,57 @@
       throw new Error(detail);
     }
     return data;
+  }
+
+  function getSuspectMap(data) {
+    const map = new Map();
+    for (const s of data.suspects || []) {
+      map.set(s.account, s);
+    }
+    return map;
+  }
+
+  function getActiveEdges(data) {
+    const rawList =
+      state.groupParallel && Array.isArray(data.grouped_edges)
+        ? data.grouped_edges.map((g) => ({
+            edgeKey: `grp:${g.from_account}->${g.to_account}:${g.is_return_to_start}`,
+            isGrouped: true,
+            txn_id: g.txn_count > 1 ? `${g.txn_count} txns` : g.txn_ids[0],
+            txn_ids: g.txn_ids,
+            txn_count: g.txn_count,
+            from_account: g.from_account,
+            to_account: g.to_account,
+            from_layer: g.from_layer,
+            to_layer: g.to_layer,
+            amount: g.total_amount,
+            paid_at: g.txn_count > 1 ? `${g.first_paid_at.slice(5, 10)}..${g.last_paid_at.slice(5, 10)}` : g.first_paid_at,
+            first_paid_at: g.first_paid_at,
+            last_paid_at: g.last_paid_at,
+            is_return_to_start: g.is_return_to_start,
+            strength_score: g.strength_score,
+            strength_label: g.strength_label,
+          }))
+        : (data.edges || []).map((e) => ({
+            edgeKey: `txn:${e.txn_id}`,
+            isGrouped: false,
+            txn_id: e.txn_id,
+            txn_ids: [e.txn_id],
+            txn_count: 1,
+            from_account: e.from_account,
+            to_account: e.to_account,
+            from_layer: e.from_layer,
+            to_layer: e.to_layer,
+            amount: e.amount,
+            paid_at: e.paid_at,
+            first_paid_at: e.paid_at,
+            last_paid_at: e.paid_at,
+            is_return_to_start: e.is_return_to_start,
+            strength_score: e.strength_score ?? 50,
+            strength_label: e.strength_label ?? "medium",
+          }));
+
+    return rawList;
   }
 
   async function loadDatasets(preferredId = null) {
@@ -173,8 +243,13 @@
       const url = `/api/trail/${encodeURIComponent(txnId)}?dataset_id=${state.currentDatasetId}`;
       const data = await fetchJson(url);
       state.trailData = data;
-      state.selectedNodeId = null;
-      state.selectedEdgeId = null;
+      state.maxLayer = data.accounts.reduce((acc, item) => Math.max(acc, item.layer), 0);
+      // Start progressively at Layer 0 so clicking Layer 0 -> Layer 1 -> Layer 2 feels clean
+      state.revealedMaxLayer = 0;
+      state.groupParallel = true;
+      state.hideWeak = false;
+      state.selectedNodeId = data.start_account;
+      state.selectedEdgeKey = null;
       renderResults();
     } catch (err) {
       state.trailData = null;
@@ -188,14 +263,15 @@
 
     resultsSection.hidden = false;
     renderSummary(data);
+    renderToolbarAndStepper(data);
     renderGraph(data);
     renderInspector();
     renderTables(data);
   }
 
   function renderSummary(data) {
-    const maxLayer = data.accounts.reduce((acc, item) => Math.max(acc, item.layer), 0);
     const totalVolume = data.edges.reduce((acc, edge) => acc + Number(edge.amount), 0);
+    const strongSuspects = (data.suspects || []).filter((s) => s.suspect_level === "strong").length;
 
     summaryGrid.innerHTML = `
       <div class="stat-card">
@@ -207,22 +283,91 @@
         <div class="stat-value">${escapeHtml(data.start_account)}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Accounts Reached</div>
-        <div class="stat-value">${data.accounts.length}</div>
+        <div class="stat-label">Accounts / Strong Suspects</div>
+        <div class="stat-value">${data.accounts.length} <span style="font-size:13px;color:#b91c1c;">(${strongSuspects} strong)</span></div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Trail Payments</div>
         <div class="stat-value">${data.payment_ids.length}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Max Layer</div>
-        <div class="stat-value">${maxLayer}</div>
+        <div class="stat-label">Layers (Shown / Max)</div>
+        <div class="stat-value">L${state.revealedMaxLayer} / L${state.maxLayer}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Trail Volume / Bad Rows</div>
         <div class="stat-value">${formatMoney(totalVolume)} <span style="font-size:13px;color:var(--text-muted)">/ ${data.bad_rows} bad</span></div>
       </div>
     `;
+  }
+
+  function renderToolbarAndStepper(data) {
+    const allEdges = getActiveEdges(data);
+    const weakCount = allEdges.filter((e) => e.strength_label === "weak").length;
+
+    toggleGroupBtn.textContent = state.groupParallel ? "Grouped Edges: ON" : "Grouped Edges: OFF";
+    toggleGroupBtn.classList.toggle("active-toggle", state.groupParallel);
+
+    toggleWeakBtn.textContent = state.hideWeak
+      ? `Strong/Med Only (${weakCount} weak hidden)`
+      : `Hide Weak (${weakCount})`;
+    toggleWeakBtn.classList.toggle("active-toggle", state.hideWeak);
+
+    if (state.revealedMaxLayer < state.maxLayer) {
+      graphHint.textContent = `Showing Layer 0–${state.revealedMaxLayer} of ${state.maxLayer}. Click a Layer ${state.revealedMaxLayer} node to reveal Layer ${state.revealedMaxLayer + 1}.`;
+    } else {
+      graphHint.textContent = `All ${state.maxLayer} layers shown. Drag to pan, scroll to zoom, click any node or edge to inspect.`;
+    }
+
+    const pills = [];
+    for (let layer = 0; layer <= state.maxLayer; layer += 1) {
+      const count =
+        layer === 0
+          ? 1
+          : data.accounts.filter((a) => a.layer === layer).length;
+      const cls =
+        layer === state.revealedMaxLayer
+          ? "step-pill frontier"
+          : layer < state.revealedMaxLayer
+            ? "step-pill revealed"
+            : layer === state.revealedMaxLayer + 1
+              ? "step-pill next-cta"
+              : "step-pill";
+      const label =
+        layer === state.revealedMaxLayer + 1
+          ? `+ Show L${layer} (${count})`
+          : `L${layer} (${count})`;
+      pills.push(
+        `<button type="button" class="${cls}" data-layer="${layer}">${label}</button>`
+      );
+    }
+
+    layerStepperBar.innerHTML = `
+      ${pills.join("")}
+      <span class="step-spacer"></span>
+      <button type="button" class="btn btn-ghost btn-sm" id="step-reset-btn">Reset to L0</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="step-expand-btn">Expand All</button>
+    `;
+
+    layerStepperBar.querySelectorAll(".step-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetLayer = Number(btn.getAttribute("data-layer"));
+        state.revealedMaxLayer = targetLayer;
+        renderResults();
+      });
+    });
+
+    document.getElementById("step-reset-btn").addEventListener("click", () => {
+      state.revealedMaxLayer = 0;
+      state.selectedNodeId = data.start_account;
+      state.selectedEdgeKey = null;
+      renderResults();
+    });
+
+    document.getElementById("step-expand-btn").addEventListener("click", () => {
+      state.revealedMaxLayer = state.maxLayer;
+      renderResults();
+    });
   }
 
   function createSvgElement(tag, attrs = {}, textContent = null) {
@@ -238,53 +383,32 @@
 
   function renderGraph(data) {
     svgEl.innerHTML = "";
+    const suspectMap = getSuspectMap(data);
 
     const defs = createSvgElement("defs");
-    const markerForward = createSvgElement("marker", {
-      id: "arrow-forward",
-      viewBox: "0 0 10 10",
-      refX: "9",
-      refY: "5",
-      markerWidth: "7",
-      markerHeight: "7",
-      orient: "auto-start-reverse",
-    });
-    markerForward.appendChild(
-      createSvgElement("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "#2563eb" })
-    );
-
-    const markerReturn = createSvgElement("marker", {
-      id: "arrow-return",
-      viewBox: "0 0 10 10",
-      refX: "9",
-      refY: "5",
-      markerWidth: "7",
-      markerHeight: "7",
-      orient: "auto-start-reverse",
-    });
-    markerReturn.appendChild(
-      createSvgElement("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "#c2410c" })
-    );
-
-    const markerMuted = createSvgElement("marker", {
-      id: "arrow-muted",
-      viewBox: "0 0 10 10",
-      refX: "9",
-      refY: "5",
-      markerWidth: "7",
-      markerHeight: "7",
-      orient: "auto-start-reverse",
-    });
-    markerMuted.appendChild(
-      createSvgElement("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "#cbd5e1" })
-    );
-
-    defs.appendChild(markerForward);
-    defs.appendChild(markerReturn);
-    defs.appendChild(markerMuted);
+    const markerSpecs = [
+      ["arrow-strong", "#1d4ed8"],
+      ["arrow-forward", "#3b82f6"],
+      ["arrow-weak", "#94a3b8"],
+      ["arrow-return", "#c2410c"],
+      ["arrow-muted", "#cbd5e1"],
+    ];
+    for (const [id, color] of markerSpecs) {
+      const m = createSvgElement("marker", {
+        id,
+        viewBox: "0 0 10 10",
+        refX: "9",
+        refY: "5",
+        markerWidth: "7",
+        markerHeight: "7",
+        orient: "auto-start-reverse",
+      });
+      m.appendChild(createSvgElement("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: color }));
+      defs.appendChild(m);
+    }
     svgEl.appendChild(defs);
 
-    // Group nodes by layer
+    // Filter visible accounts by revealedMaxLayer
     const layersMap = new Map();
     layersMap.set(0, [
       {
@@ -297,6 +421,7 @@
     ]);
 
     for (const acc of data.accounts) {
+      if (acc.layer > state.revealedMaxLayer) continue;
       if (!layersMap.has(acc.layer)) {
         layersMap.set(acc.layer, []);
       }
@@ -304,12 +429,12 @@
     }
 
     const layerKeys = Array.from(layersMap.keys()).sort((a, b) => a - b);
-    const colGap = 290;
-    const rowGap = 135;
-    const nodeW = 190;
-    const nodeH = 78;
+    const colGap = 310;
+    const rowGap = 148;
+    const nodeW = 210;
+    const nodeH = 92;
     const padX = 70;
-    const padY = 90;
+    const padY = 95;
 
     let maxRows = 1;
     for (const key of layerKeys) {
@@ -317,7 +442,7 @@
     }
 
     const totalHeight = Math.max(480, padY * 2 + (maxRows - 1) * rowGap + nodeH);
-    const totalWidth = Math.max(900, padX * 2 + (layerKeys.length - 1) * colGap + nodeW);
+    const totalWidth = Math.max(880, padX * 2 + (layerKeys.length - 1) * colGap + nodeW);
 
     const nodePositions = new Map();
     const layerHeadersGroup = createSvgElement("g");
@@ -328,31 +453,50 @@
       const colHeight = (nodes.length - 1) * rowGap + nodeH;
       const startY = (totalHeight - colHeight) / 2;
 
-      const labelText = layerNum === 0 ? "Origin (S)" : `Layer ${layerNum}`;
-      layerHeadersGroup.appendChild(
+      const isFrontier = layerNum === state.revealedMaxLayer && state.revealedMaxLayer < state.maxLayer;
+      const labelText =
+        layerNum === 0
+          ? isFrontier
+            ? "Origin (S) · Click to expand L1"
+            : "Origin (S)"
+          : isFrontier
+            ? `Layer ${layerNum} · Click to expand L${layerNum + 1}`
+            : `Layer ${layerNum}`;
+
+      const headerGroup = createSvgElement("g", { class: "svg-node" });
+      headerGroup.appendChild(
         createSvgElement("rect", {
-          x: colX + 20,
+          x: colX + 4,
           y: 22,
-          width: nodeW - 40,
+          width: nodeW - 8,
           height: 28,
           rx: 14,
-          fill: layerNum === 0 ? "#e6f7f5" : "#e8f0fe",
-          stroke: layerNum === 0 ? "#99f6e4" : "#bfdbfe",
+          fill: isFrontier ? "#dcfce7" : layerNum === 0 ? "#e6f7f5" : "#e8f0fe",
+          stroke: isFrontier ? "#16a34a" : layerNum === 0 ? "#99f6e4" : "#bfdbfe",
         })
       );
-      const headerLabel = createSvgElement(
-        "text",
-        {
-          x: colX + nodeW / 2,
-          y: 41,
-          "text-anchor": "middle",
-          "font-size": "12",
-          "font-weight": "700",
-          fill: layerNum === 0 ? "#0f766e" : "#1d4ed8",
-        },
-        labelText
+      headerGroup.appendChild(
+        createSvgElement(
+          "text",
+          {
+            x: colX + nodeW / 2,
+            y: 41,
+            "text-anchor": "middle",
+            "font-size": "11.5",
+            "font-weight": "700",
+            fill: isFrontier ? "#15803d" : layerNum === 0 ? "#0f766e" : "#1d4ed8",
+          },
+          labelText
+        )
       );
-      layerHeadersGroup.appendChild(headerLabel);
+      headerGroup.addEventListener("click", (evt) => {
+        evt.stopPropagation();
+        if (layerNum === state.revealedMaxLayer && state.revealedMaxLayer < state.maxLayer) {
+          state.revealedMaxLayer = layerNum + 1;
+          renderResults();
+        }
+      });
+      layerHeadersGroup.appendChild(headerGroup);
 
       nodes.forEach((node, rowIdx) => {
         const y = startY + rowIdx * rowGap;
@@ -368,9 +512,19 @@
 
     svgEl.appendChild(layerHeadersGroup);
 
-    // Group edges between identical endpoints to spread overlapping curves
+    // Filter edges to visible layers and optional Hide Weak toggle
+    const visibleEdges = getActiveEdges(data).filter((edge) => {
+      if (!nodePositions.has(edge.from_account) || !nodePositions.has(edge.to_account)) {
+        return false;
+      }
+      if (state.hideWeak && edge.strength_label === "weak" && edge.from_layer > 0) {
+        return false;
+      }
+      return true;
+    });
+
     const pairBuckets = new Map();
-    for (const edge of data.edges) {
+    for (const edge of visibleEdges) {
       const key = `${edge.from_account}__${edge.to_account}`;
       if (!pairBuckets.has(key)) pairBuckets.set(key, []);
       pairBuckets.get(key).push(edge);
@@ -379,16 +533,16 @@
     const edgesGroup = createSvgElement("g");
     const edgeLabelsGroup = createSvgElement("g");
 
-    data.edges.forEach((edge, idx) => {
+    visibleEdges.forEach((edge, idx) => {
       const fromPos = nodePositions.get(edge.from_account);
       const toPos = nodePositions.get(edge.to_account);
       if (!fromPos || !toPos) return;
 
-      const isEdgeSelected = state.selectedEdgeId === edge.txn_id;
+      const isEdgeSelected = state.selectedEdgeKey === edge.edgeKey;
       const isNodeRelated =
         state.selectedNodeId &&
         (edge.from_account === state.selectedNodeId || edge.to_account === state.selectedNodeId);
-      const hasAnySelection = Boolean(state.selectedNodeId || state.selectedEdgeId);
+      const hasAnySelection = Boolean(state.selectedNodeId || state.selectedEdgeKey);
       const highlighted = !hasAnySelection || isEdgeSelected || isNodeRelated;
 
       const key = `${edge.from_account}__${edge.to_account}`;
@@ -408,7 +562,6 @@
         labelX = sx;
         labelY = sy - 58;
       } else if (isBackwardOrSameCol) {
-        // Route backward or same-column edges cleanly below or above nodes
         const sx = fromPos.cx;
         const sy = fromPos.y + nodeH;
         const tx = toPos.cx;
@@ -432,54 +585,81 @@
         labelY = 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ty;
       }
 
+      const isStrong = edge.strength_label === "strong";
+      const isWeak = edge.strength_label === "weak";
+
       const strokeColor = !highlighted
         ? "#cbd5e1"
         : edge.is_return_to_start
           ? "#c2410c"
-          : "#2563eb";
+          : isStrong
+            ? "#1d4ed8"
+            : isWeak
+              ? "#94a3b8"
+              : "#3b82f6";
+
+      const strokeWidth = isEdgeSelected
+        ? "4"
+        : isStrong
+          ? "3.2"
+          : isWeak
+            ? "1.4"
+            : "2.2";
+
+      const strokeDash = edge.is_return_to_start
+        ? "6 4"
+        : isWeak
+          ? "4 4"
+          : "none";
+
       const markerEnd = !highlighted
         ? "url(#arrow-muted)"
         : edge.is_return_to_start
           ? "url(#arrow-return)"
-          : "url(#arrow-forward)";
+          : isStrong
+            ? "url(#arrow-strong)"
+            : isWeak
+              ? "url(#arrow-weak)"
+              : "url(#arrow-forward)";
 
       const edgeGroup = createSvgElement("g", { class: "svg-edge" });
-      const hitPath = createSvgElement("path", {
-        d: pathD,
-        fill: "none",
-        stroke: "transparent",
-        "stroke-width": "14",
-      });
-      const visiblePath = createSvgElement("path", {
-        d: pathD,
-        fill: "none",
-        stroke: strokeColor,
-        "stroke-width": isEdgeSelected ? "3.5" : "2.2",
-        "stroke-dasharray": edge.is_return_to_start ? "6 4" : "none",
-        "marker-end": markerEnd,
-      });
-
-      edgeGroup.appendChild(hitPath);
-      edgeGroup.appendChild(visiblePath);
+      edgeGroup.appendChild(
+        createSvgElement("path", {
+          d: pathD,
+          fill: "none",
+          stroke: "transparent",
+          "stroke-width": "14",
+        })
+      );
+      edgeGroup.appendChild(
+        createSvgElement("path", {
+          d: pathD,
+          fill: "none",
+          stroke: strokeColor,
+          "stroke-width": strokeWidth,
+          "stroke-dasharray": strokeDash,
+          "marker-end": markerEnd,
+        })
+      );
       edgeGroup.addEventListener("click", (evt) => {
         evt.stopPropagation();
-        state.selectedEdgeId = edge.txn_id;
+        state.selectedEdgeKey = edge.edgeKey;
         state.selectedNodeId = null;
         renderGraph(data);
         renderInspector();
       });
       edgesGroup.appendChild(edgeGroup);
 
-      // Edge label pill (Amount + Date + ID)
-      const shortDate = edge.paid_at.slice(5, 16); // MM-DD HH:MM
+      const shortDate = edge.isGrouped && edge.txn_count > 1
+        ? `${edge.paid_at} · ${edge.strength_label.toUpperCase()}`
+        : `${edge.paid_at.slice(5, 16)} · ${edge.strength_label.toUpperCase()}`;
       const labelTitle = `${edge.txn_id} · ${formatMoney(edge.amount)}`;
-      const labelSub = shortDate;
-      const boxW = Math.max(labelTitle.length * 6.5 + 16, 122);
+      const boxW = Math.max(labelTitle.length * 6.5 + 18, shortDate.length * 5.8 + 16, 134);
       const boxH = 32;
 
       const labelGroup = createSvgElement("g", {
         class: "svg-edge",
-        opacity: highlighted ? "1" : "0.35",
+        opacity: highlighted ? "1" : "0.3",
       });
       labelGroup.appendChild(
         createSvgElement("rect", {
@@ -497,7 +677,9 @@
             ? "#1d4ed8"
             : edge.is_return_to_start
               ? "#fdba74"
-              : "#cbd5e1",
+              : isStrong
+                ? "#93c5fd"
+                : "#cbd5e1",
           "stroke-width": isEdgeSelected ? "1.8" : "1",
         })
       );
@@ -523,16 +705,16 @@
             x: labelX,
             y: labelY + 10,
             "text-anchor": "middle",
-            "font-size": "9.5",
+            "font-size": "9.2",
             "font-family": "ui-monospace, Consolas, monospace",
-            fill: "#5a6b82",
+            fill: isStrong ? "#1d4ed8" : "#5a6b82",
           },
-          labelSub
+          shortDate
         )
       );
       labelGroup.addEventListener("click", (evt) => {
         evt.stopPropagation();
-        state.selectedEdgeId = edge.txn_id;
+        state.selectedEdgeKey = edge.edgeKey;
         state.selectedNodeId = null;
         renderGraph(data);
         renderInspector();
@@ -546,35 +728,44 @@
     // Draw nodes on top
     const nodesGroup = createSvgElement("g");
     for (const node of nodePositions.values()) {
+      const suspect = suspectMap.get(node.account);
       const isSelected = state.selectedNodeId === node.account;
       const connectedToSelection =
         state.selectedNodeId &&
-        data.edges.some(
+        visibleEdges.some(
           (e) =>
             (e.from_account === state.selectedNodeId && e.to_account === node.account) ||
             (e.to_account === state.selectedNodeId && e.from_account === node.account)
         );
       const selectedEdgeTouches =
-        state.selectedEdgeId &&
-        data.edges.some(
+        state.selectedEdgeKey &&
+        visibleEdges.some(
           (e) =>
-            e.txn_id === state.selectedEdgeId &&
+            e.edgeKey === state.selectedEdgeKey &&
             (e.from_account === node.account || e.to_account === node.account)
         );
-      const hasAnySelection = Boolean(state.selectedNodeId || state.selectedEdgeId);
+      const hasAnySelection = Boolean(state.selectedNodeId || state.selectedEdgeKey);
       const active = !hasAnySelection || isSelected || connectedToSelection || selectedEdgeTouches;
 
+      const isFrontier = node.layer === state.revealedMaxLayer && state.revealedMaxLayer < state.maxLayer;
       const g = createSvgElement("g", {
         class: "svg-node",
         opacity: active ? "1" : "0.35",
       });
 
+      const isStrongSuspect = suspect && suspect.suspect_level === "strong";
       const stroke = isSelected
         ? "#1d4ed8"
         : node.isOrigin
           ? "#0f766e"
-          : "#94a3b8";
-      const fill = node.isOrigin ? "#f0fdfa" : "#ffffff";
+          : isStrongSuspect
+            ? "#dc2626"
+            : "#94a3b8";
+      const fill = node.isOrigin
+        ? "#f0fdfa"
+        : isStrongSuspect
+          ? "#fffafa"
+          : "#ffffff";
 
       g.appendChild(
         createSvgElement("rect", {
@@ -585,11 +776,10 @@
           rx: 10,
           fill,
           stroke,
-          "stroke-width": isSelected ? "2.6" : "1.5",
+          "stroke-width": isSelected ? "2.6" : isStrongSuspect ? "2" : "1.5",
         })
       );
 
-      // Header strip inside node
       g.appendChild(
         createSvgElement(
           "text",
@@ -605,46 +795,73 @@
         )
       );
 
-      const badgeText = node.isOrigin ? "ORIGIN" : `L${node.layer}`;
+      const badgeText = node.isOrigin
+        ? "ORIGIN"
+        : suspect
+          ? `L${node.layer} · ${suspect.suspect_level.toUpperCase()}`
+          : `L${node.layer}`;
+      const badgeW = node.isOrigin ? 56 : 84;
+      const badgeBg = node.isOrigin
+        ? "#ccfbf1"
+        : suspect && suspect.suspect_level === "strong"
+          ? "#fee2e2"
+          : suspect && suspect.suspect_level === "medium"
+            ? "#fef3c7"
+            : "#e2e8f0";
+      const badgeFg = node.isOrigin
+        ? "#0f766e"
+        : suspect && suspect.suspect_level === "strong"
+          ? "#b91c1c"
+          : suspect && suspect.suspect_level === "medium"
+            ? "#b45309"
+            : "#475569";
+
       g.appendChild(
         createSvgElement("rect", {
-          x: node.x + nodeW - 58,
+          x: node.x + nodeW - badgeW - 10,
           y: node.y + 9,
-          width: 48,
+          width: badgeW,
           height: 19,
           rx: 6,
-          fill: node.isOrigin ? "#ccfbf1" : "#dbeafe",
+          fill: badgeBg,
         })
       );
       g.appendChild(
         createSvgElement(
           "text",
           {
-            x: node.x + nodeW - 34,
+            x: node.x + nodeW - badgeW / 2 - 10,
             y: node.y + 22,
             "text-anchor": "middle",
-            "font-size": "10.5",
+            "font-size": "10",
             "font-weight": "700",
             "font-family": "ui-monospace, Consolas, monospace",
-            fill: node.isOrigin ? "#0f766e" : "#1d4ed8",
+            fill: badgeFg,
           },
           badgeText
         )
       );
 
       const line1 = node.isOrigin
-        ? "Starting sender"
+        ? "Starting sender (S)"
         : `Total: ${formatMoney(node.received_total)}`;
       const line2 = node.isOrigin
         ? `Sent: ${node.first_received_at}`
-        : `1st: ${node.first_received_at}`;
+        : suspect
+          ? `Pass-through: ${suspect.pass_through_pct}% · Score ${suspect.suspect_score}`
+          : `1st: ${node.first_received_at}`;
+      const line3 = isFrontier
+        ? `Click to reveal Layer ${node.layer + 1} →`
+        : node.isOrigin
+          ? `Layer 0`
+          : `1st: ${node.first_received_at}`;
 
       g.appendChild(
         createSvgElement(
           "text",
           {
             x: node.x + 12,
-            y: node.y + 45,
+            y: node.y + 44,
             "font-size": "11.5",
             "font-weight": "600",
             fill: node.isOrigin ? "#0f766e" : "#1e293b",
@@ -657,19 +874,38 @@
           "text",
           {
             x: node.x + 12,
-            y: node.y + 63,
+            y: node.y + 61,
             "font-size": "10.5",
             "font-family": "ui-monospace, Consolas, monospace",
-            fill: "#64748b",
+            fill: "#475569",
           },
           line2
+        )
+      );
+      g.appendChild(
+        createSvgElement(
+          "text",
+          {
+            x: node.x + 12,
+            y: node.y + 78,
+            "font-size": "10.5",
+            "font-weight": isFrontier ? "700" : "400",
+            "font-family": isFrontier ? "system-ui, sans-serif" : "ui-monospace, Consolas, monospace",
+            fill: isFrontier ? "#15803d" : "#64748b",
+          },
+          line3
         )
       );
 
       g.addEventListener("click", (evt) => {
         evt.stopPropagation();
         state.selectedNodeId = node.account;
-        state.selectedEdgeId = null;
+        state.selectedEdgeKey = null;
+        if (node.layer === state.revealedMaxLayer && state.revealedMaxLayer < state.maxLayer) {
+          state.revealedMaxLayer = node.layer + 1;
+          renderResults();
+          return;
+        }
         renderGraph(data);
         renderInspector();
       });
@@ -687,25 +923,25 @@
     const data = state.trailData;
     if (!data) return;
 
-    const hasSelection = Boolean(state.selectedNodeId || state.selectedEdgeId);
+    const suspectMap = getSuspectMap(data);
+    const activeEdges = getActiveEdges(data);
+    const hasSelection = Boolean(state.selectedNodeId || state.selectedEdgeKey);
     clearSelectionBtn.hidden = !hasSelection;
 
-    if (state.selectedEdgeId) {
-      const edge = data.edges.find((e) => e.txn_id === state.selectedEdgeId);
+    if (state.selectedEdgeKey) {
+      const edge = activeEdges.find((e) => e.edgeKey === state.selectedEdgeKey);
       if (edge) {
-        inspectorTitle.textContent = `Payment ${edge.txn_id}`;
+        const underlying = (data.edges || []).filter((raw) => edge.txn_ids.includes(raw.txn_id));
+        inspectorTitle.textContent = edge.txn_count > 1 ? `${edge.from_account} → ${edge.to_account} (${edge.txn_count} txns)` : `Payment ${edge.txn_id}`;
         inspectorContent.innerHTML = `
           <div class="kv-list">
-            <div class="kv-item"><div class="kv-key">Transaction ID</div><div class="kv-val">${escapeHtml(edge.txn_id)}</div></div>
             <div class="kv-item"><div class="kv-key">Route</div><div class="kv-val">${escapeHtml(edge.from_account)} &rarr; ${escapeHtml(edge.to_account)}</div></div>
-            <div class="kv-item"><div class="kv-key">Amount</div><div class="kv-val">${formatMoney(edge.amount)}</div></div>
-            <div class="kv-item"><div class="kv-key">Paid At</div><div class="kv-val">${escapeHtml(edge.paid_at)}</div></div>
-            <div class="kv-item"><div class="kv-key">Note</div><div class="kv-val">${
-              edge.is_return_to_start
-                ? "Returns to origin account S (included, S not followed further)"
-                : `Layer ${edge.from_layer} to Layer ${edge.to_layer}`
-            }</div></div>
+            <div class="kv-item"><div class="kv-key">Total Amount</div><div class="kv-val">${formatMoney(edge.amount)}</div></div>
+            <div class="kv-item"><div class="kv-key">Link Strength</div><div class="kv-val"><span class="suspect-pill suspect-${escapeHtml(edge.strength_label)}">${escapeHtml(edge.strength_label)} (${edge.strength_score}/100)</span></div></div>
+            <div class="kv-item"><div class="kv-key">Date Range</div><div class="kv-val">${escapeHtml(edge.first_paid_at)}${edge.txn_count > 1 ? ` to ${escapeHtml(edge.last_paid_at)}` : ""}</div></div>
           </div>
+          <h3 style="margin:12px 0 8px;font-size:13px;">Included Payments (${underlying.length})</h3>
+          <div class="edge-mini-list">${renderMiniEdges(underlying)}</div>
         `;
         return;
       }
@@ -714,19 +950,22 @@
     if (state.selectedNodeId) {
       const accName = state.selectedNodeId;
       const accInfo = data.accounts.find((a) => a.account === accName);
+      const suspect = suspectMap.get(accName);
       const isOrigin = accName === data.start_account;
-      const incoming = data.edges.filter((e) => e.to_account === accName);
-      const outgoing = data.edges.filter((e) => e.from_account === accName);
+      const incoming = (data.edges || []).filter((e) => e.to_account === accName);
+      const outgoing = (data.edges || []).filter((e) => e.from_account === accName);
 
       inspectorTitle.textContent = `Account ${accName}`;
       inspectorContent.innerHTML = `
         <div class="kv-list">
-          <div class="kv-item"><div class="kv-key">Role / Layer</div><div class="kv-val">${isOrigin ? "Origin Sender (S) — not listed in accounts" : `Layer ${accInfo.layer}`}</div></div>
+          <div class="kv-item"><div class="kv-key">Role / Layer</div><div class="kv-val">${isOrigin ? "Origin Sender (S) — starting source" : `Layer ${accInfo.layer}`}</div></div>
           ${
             isOrigin
               ? `<div class="kv-item"><div class="kv-key">Starting Payment</div><div class="kv-val">${escapeHtml(data.start_txn_id)} at ${escapeHtml(data.start_payment.paid_at)}</div></div>`
-              : `<div class="kv-item"><div class="kv-key">First Received At</div><div class="kv-val">${escapeHtml(accInfo.first_received_at)}</div></div>
-                 <div class="kv-item"><div class="kv-key">Trail Received Total</div><div class="kv-val">${formatMoney(accInfo.received_total)}</div></div>`
+              : `<div class="kv-item"><div class="kv-key">Suspect Likelihood</div><div class="kv-val"><span class="suspect-pill suspect-${escapeHtml(suspect.suspect_level)}">${escapeHtml(suspect.suspect_level)} (${suspect.suspect_score}/100)</span></div></div>
+                 <div class="kv-item"><div class="kv-key">Why</div><div class="kv-val" style="font-family:var(--font-sans);font-weight:500;">${escapeHtml(suspect.reason)}</div></div>
+                 <div class="kv-item"><div class="kv-key">Received / Forwarded</div><div class="kv-val">${formatMoney(accInfo.received_total)} in · ${formatMoney(suspect.sent_total)} out (${suspect.pass_through_pct}%)</div></div>
+                 <div class="kv-item"><div class="kv-key">First Received / Fastest Hop</div><div class="kv-val">${escapeHtml(accInfo.first_received_at)} · ${escapeHtml(suspect.fastest_forward_label)}</div></div>`
           }
         </div>
         <h3 style="margin:12px 0 8px;font-size:13px;">Incoming Trail Payments (${incoming.length})</h3>
@@ -763,7 +1002,7 @@
           <span>${escapeHtml(e.txn_id)}</span>
           <span>${formatMoney(e.amount)}</span>
         </div>
-        <div class="edge-mini-sub">${escapeHtml(e.from_account)} &rarr; ${escapeHtml(e.to_account)} · ${escapeHtml(e.paid_at)}</div>
+        <div class="edge-mini-sub">${escapeHtml(e.from_account)} &rarr; ${escapeHtml(e.to_account)} · ${escapeHtml(e.paid_at)} · ${escapeHtml(e.strength_label || "")}</div>
       </div>
     `
       )
@@ -773,15 +1012,51 @@
   function bindMiniEdgeClicks() {
     inspectorContent.querySelectorAll(".edge-mini-card").forEach((el) => {
       el.addEventListener("click", () => {
-        state.selectedEdgeId = el.getAttribute("data-txn");
-        state.selectedNodeId = null;
-        renderGraph(state.trailData);
-        renderInspector();
+        const tid = el.getAttribute("data-txn");
+        const rawEdge = (state.trailData.edges || []).find((e) => e.txn_id === tid);
+        if (rawEdge) {
+          state.revealedMaxLayer = Math.max(state.revealedMaxLayer, rawEdge.from_layer, rawEdge.to_layer);
+          state.selectedEdgeKey = state.groupParallel
+            ? `grp:${rawEdge.from_account}->${rawEdge.to_account}:${rawEdge.is_return_to_start}`
+            : `txn:${rawEdge.txn_id}`;
+          state.selectedNodeId = null;
+          renderResults();
+        }
       });
     });
   }
 
   function renderTables(data) {
+    const suspects = data.suspects || [];
+    suspectsCountBadge.textContent = String(suspects.length);
+    suspectsTbody.innerHTML = suspects
+      .map(
+        (s) => `
+        <tr class="clickable-row" data-account="${escapeHtml(s.account)}" data-layer="${s.layer}">
+          <td><span class="suspect-pill suspect-${escapeHtml(s.suspect_level)}">${escapeHtml(s.suspect_level)}</span></td>
+          <td class="mono">${s.suspect_score}/100</td>
+          <td class="mono"><strong>${escapeHtml(s.account)}</strong></td>
+          <td><span class="layer-pill">L${s.layer}</span></td>
+          <td class="num">${formatMoney(s.received_total)}</td>
+          <td class="num">${s.pass_through_pct}%</td>
+          <td class="mono">${escapeHtml(s.fastest_forward_label)}</td>
+          <td>${escapeHtml(s.reason)}</td>
+        </tr>
+      `
+      )
+      .join("");
+
+    suspectsTbody.querySelectorAll("tr.clickable-row").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const acc = tr.getAttribute("data-account");
+        const layer = Number(tr.getAttribute("data-layer"));
+        state.revealedMaxLayer = Math.max(state.revealedMaxLayer, layer);
+        state.selectedNodeId = acc;
+        state.selectedEdgeKey = null;
+        renderResults();
+      });
+    });
+
     accountsCountBadge.textContent = String(data.accounts.length);
     paymentsCountBadge.textContent = String(data.edges.length);
 
@@ -806,6 +1081,7 @@
           <td class="mono">${escapeHtml(e.txn_id)}</td>
           <td class="mono">${escapeHtml(e.paid_at)}</td>
           <td class="mono">${escapeHtml(e.from_account)} &rarr; ${escapeHtml(e.to_account)}${e.is_return_to_start ? " (S)" : ""}</td>
+          <td><span class="suspect-pill suspect-${escapeHtml(e.strength_label || "medium")}">${escapeHtml(e.strength_label || "med")} (${e.strength_score ?? ""})</span></td>
           <td class="num">${formatMoney(e.amount)}</td>
         </tr>
       `
@@ -813,19 +1089,22 @@
       .join("");
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
   // Event bindings
   trailForm.addEventListener("submit", (evt) => {
     evt.preventDefault();
     runTrace(txnInput.value);
+  });
+
+  toggleGroupBtn.addEventListener("click", () => {
+    state.groupParallel = !state.groupParallel;
+    state.selectedEdgeKey = null;
+    if (state.trailData) renderResults();
+  });
+
+  toggleWeakBtn.addEventListener("click", () => {
+    state.hideWeak = !state.hideWeak;
+    state.selectedEdgeKey = null;
+    if (state.trailData) renderResults();
   });
 
   datasetSelect.addEventListener("change", async () => {
@@ -862,7 +1141,7 @@
 
   clearSelectionBtn.addEventListener("click", () => {
     state.selectedNodeId = null;
-    state.selectedEdgeId = null;
+    state.selectedEdgeKey = null;
     if (state.trailData) {
       renderGraph(state.trailData);
       renderInspector();
@@ -870,15 +1149,14 @@
   });
 
   svgEl.addEventListener("click", () => {
-    if (state.selectedNodeId || state.selectedEdgeId) {
+    if (state.selectedNodeId || state.selectedEdgeKey) {
       state.selectedNodeId = null;
-      state.selectedEdgeId = null;
+      state.selectedEdgeKey = null;
       renderGraph(state.trailData);
       renderInspector();
     }
   });
 
-  // Pan & Zoom
   function zoomBy(factor) {
     const vb = state.viewBox;
     const nw = vb.w * factor;

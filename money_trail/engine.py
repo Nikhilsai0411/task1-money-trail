@@ -126,11 +126,16 @@ class TrailResult:
         }
 
     def to_api_dict(self) -> dict[str, object]:
-        """Serialize expected fields plus graph metadata for the web UI."""
+        """Serialize expected fields plus graph analytics for the web UI."""
+        from .scoring import enrich_trail_analytics
+
         payload = self.to_expected_dict()
+        analytics = enrich_trail_analytics(self)
         payload["start_account"] = self.start_account
         payload["start_payment"] = self.start_payment.to_dict()
-        payload["edges"] = [edge.to_dict() for edge in self.edges]
+        payload["edges"] = analytics["edges"]
+        payload["grouped_edges"] = analytics["grouped_edges"]
+        payload["suspects"] = analytics["suspects"]
         return payload
 
 

@@ -89,9 +89,11 @@
           <div class="card-header">
             <div>
               <h2>Trail Graph</h2>
-              <p class="card-hint">Drag to pan, scroll or use buttons to zoom, click any node or edge to inspect</p>
+              <p class="card-hint" id="graph-hint">Click Layer 0 to reveal Layer 1, then click Layer 1 to reveal Layer 2</p>
             </div>
             <div class="graph-toolbar">
+              <button type="button" class="btn btn-secondary btn-sm active-toggle" id="toggle-group-btn" title="Collapse parallel payments between the same two accounts">Grouped Edges: ON</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="toggle-weak-btn" title="Hide weak low-share or slow links">Hide Weak</button>
               <button type="button" class="btn btn-ghost" id="zoom-out-btn" title="Zoom out">−</button>
               <button type="button" class="btn btn-ghost" id="zoom-reset-btn" title="Reset view">Reset</button>
               <button type="button" class="btn btn-ghost" id="zoom-in-btn" title="Zoom in">+</button>
@@ -99,11 +101,15 @@
             </div>
           </div>
 
+          <div class="layer-stepper-bar" id="layer-stepper-bar"></div>
+
           <div class="legend">
             <span class="legend-item"><span class="dot dot-origin"></span> Origin Sender (S)</span>
-            <span class="legend-item"><span class="dot dot-account"></span> Trail Account</span>
-            <span class="legend-item"><span class="line line-forward"></span> Downstream Payment</span>
-            <span class="legend-item"><span class="line line-return"></span> Returns to Origin (S, not followed)</span>
+            <span class="legend-item"><span class="dot dot-suspect-strong"></span> Strong Suspect</span>
+            <span class="legend-item"><span class="line line-strong"></span> Strong Flow (&ge;60)</span>
+            <span class="legend-item"><span class="line line-forward"></span> Medium Flow</span>
+            <span class="legend-item"><span class="line line-weak"></span> Weak Flow (&lt;35)</span>
+            <span class="legend-item"><span class="line line-return"></span> Returns to Origin (S)</span>
           </div>
 
           <div id="graph-viewport" class="graph-viewport">
@@ -118,6 +124,33 @@
           </div>
           <div id="inspector-content" class="inspector-content"></div>
         </aside>
+      </div>
+
+      <div class="card table-card" style="margin-bottom:20px;">
+        <div class="card-header">
+          <div>
+            <h2>Possible Suspect Accounts</h2>
+            <p class="card-hint">Ranked by pass-through ratio, hop speed, proximity, splits, and loops (click any row to inspect &amp; expand)</p>
+          </div>
+          <span class="badge" id="suspects-count-badge">0</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Suspect</th>
+                <th>Score</th>
+                <th>Account</th>
+                <th>Layer</th>
+                <th class="num">Received</th>
+                <th class="num">Pass-Through</th>
+                <th>Fastest Hop</th>
+                <th>Behavioral Reason</th>
+              </tr>
+            </thead>
+            <tbody id="suspects-tbody"></tbody>
+          </table>
+        </div>
       </div>
 
       <section class="tables-grid">
@@ -153,6 +186,7 @@
                   <th>Payment ID</th>
                   <th>Date &amp; Time</th>
                   <th>From &rarr; To</th>
+                  <th>Strength</th>
                   <th class="num">Amount</th>
                 </tr>
               </thead>

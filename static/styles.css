@@ -672,3 +672,98 @@ tbody tr:hover {
   border: 1px solid var(--border);
   font-size: 13.5px;
 }
+
+.layer-stepper-bar {
+  padding: 10px 20px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.step-pill {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.step-pill.revealed {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: #93c5fd;
+}
+
+.step-pill.frontier {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.step-pill.next-cta {
+  background: #f0fdf4;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.step-spacer {
+  flex: 1;
+}
+
+.active-toggle {
+  background: var(--primary-soft) !important;
+  color: var(--primary) !important;
+  border-color: #93c5fd !important;
+}
+
+.dot-suspect-strong {
+  background: #dc2626;
+}
+
+.line-strong {
+  background: #1d4ed8;
+  height: 4px;
+}
+
+.line-weak {
+  background: repeating-linear-gradient(90deg, #94a3b8 0 4px, transparent 4px 7px);
+}
+
+.suspect-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.suspect-strong {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.suspect-medium {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.suspect-weak {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.clickable-row {
+  cursor: pointer;
+}

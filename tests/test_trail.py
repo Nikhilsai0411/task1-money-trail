@@ -380,3 +380,47 @@ def test_clickhouse_store_mergetree_and_app_integration(monkeypatch) -> None:
         expected = json.loads(EXPECTED_JSON.read_text(encoding="utf-8"))
         for key, value in expected.items():
             assert trail_resp.json()[key] == value
+
+
+def test_scoring_grouping_and_suspect_ranking() -> None:
+    dataset = parse_transactions_file(SAMPLE_CSV)
+    result = compute_trail(dataset, "T753254")
+    api_payload = result.to_api_dict()
+
+    # Core expected_result.json fields remain intact
+    expected = json.loads(EXPECTED_JSON.read_text(encoding="utf-8"))
+    for key, value in expected.items():
+        assert api_payload[key] == value
+
+    # Suspect ranking identifies fast high-pass-through intermediaries ahead of leaves
+    suspects = {s["account"]: s for s in api_payload["suspects"]}
+    assert suspects["AC2001"]["suspect_level"] == "strong"
+    assert suspects["AC3001"]["suspect_level"] == "strong"
+    assert suspects["AC3004"]["suspect_level"] == "weak"
+    assert suspects["AC5001"]["suspect_level"] == "weak"
+    assert suspects["AC2001"]["suspect_score"] > suspects["AC5001"]["suspect_score"]
+
+    # Edge strength classifies T802812 (120k/270k in 30m) stronger than T224545 (18k/270k next day)
+    edges_by_id = {e["txn_id"]: e for e in api_payload["edges"]}
+    assert edges_by_id["T802812"]["strength_score"] > edges_by_id["T224545"]["strength_score"]
+    assert edges_by_id["T753254"]["strength_label"] == "strong"
+
+    # Parallel-edge grouping collapses duplicate routes when present
+    rows = [
+        "txn_id,paid_at,from_account,to_account,amount,status",
+        "P0,2025-03-05 10:00:00,S,A,1000.00,SUCCESS",
+        "P1,2025-03-05 10:05:00,A,B,400.00,SUCCESS",
+        "P2,2025-03-05 10:10:00,A,B,500.00,SUCCESS",
+        "P3,2025-03-15 10:10:00,A,C,10.00,SUCCESS",
+    ]
+    ds2 = parse_transactions_csv(rows)
+    res2 = compute_trail(ds2, "P0").to_api_dict()
+    grouped_ab = next(
+        g for g in res2["grouped_edges"] if g["from_account"] == "A" and g["to_account"] == "B"
+    )
+    assert grouped_ab["txn_count"] == 2
+    assert grouped_ab["total_amount"] == 900.0
+    assert grouped_ab["strength_label"] == "strong"
+
+    edge_ac = next(e for e in res2["edges"] if e["txn_id"] == "P3")
+    assert edge_ac["strength_label"] == "weak"
