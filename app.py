@@ -109,7 +109,10 @@ def create_app(
 
     @application.get("/", include_in_schema=False)
     async def index() -> FileResponse:
-        return FileResponse(str(STATIC_DIR / "index.html"))
+        return FileResponse(
+            str(STATIC_DIR / "index.html"),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
 
     @application.get("/api/health")
     async def health() -> dict[str, str]:

@@ -429,7 +429,7 @@
     }
 
     const layerKeys = Array.from(layersMap.keys()).sort((a, b) => a - b);
-    const colGap = 310;
+    const colGap = 390;
     const rowGap = 148;
     const nodeW = 210;
     const nodeH = 92;
